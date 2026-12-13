@@ -21,7 +21,7 @@ BUDGET_CHF = 200          # prix total rendu en Suisse à ne pas dépasser
 # False = prix fixe + enchères qui ont un prix d'achat immédiat
 FIXED_PRICE_ONLY = True
 
-REQUIRE_VINTAGE = True       # exiger un indice « vintage » dans le titre
+REQUIRE_VINTAGE = False       # exiger un indice « vintage » dans le titre
 ALLOW_UNKNOWN_SIZE = True    # garder les annonces sans taille dans le titre (à vérifier)
 
 # Mots qui font rejeter l'annonce (matière, état, enfants...)
