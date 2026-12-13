@@ -78,6 +78,7 @@ def fetch(query):
         params={
             "p": query,
             "va": query,
+            "buynow": 1,  # uniquement les annonces avec prix d'achat immédiat
             "aucmaxprice": MAX_ITEM_YEN,
             "s1": "new",
             "o1": "d",
@@ -137,25 +138,27 @@ def main():
     new = {k: v for k, v in all_items.items() if k not in seen}
     alerts = []
     for aid, it in new.items():
-        price = to_int(it.get("price") or it.get("currentPrice") or it.get("buyNowPrice"))
         title = str(it.get("title", ""))
+        buy_now = to_int(it.get("buyNowPrice"))
+        price = buy_now or to_int(it.get("price") or it.get("currentPrice"))
+        label = "Achat immédiat" if buy_now else "Prix actuel (achat immédiat non lu)"
         if price is None or any(w in title for w in EXCLUDE):
             continue
         total = landed_chf(price, rate)
         if total <= BUDGET_CHF:
-            alerts.append((total, aid, it, price, title))
+            alerts.append((total, aid, it, price, title, label))
 
     alerts.sort(key=lambda a: a[0])
     if first_run:
         alerts = alerts[:5]  # évite de tout envoyer au premier lancement
 
-    for total, aid, it, price, title in alerts:
+    for total, aid, it, price, title, label in alerts:
         embed = {
             "title": title[:250],
             "url": f"https://buyee.jp/item/yahoo/auction/{aid}",
             "description": (
                 f"**Total rendu estimé : {total:.0f} CHF**\n"
-                f"Prix : {price:,} ¥  (taux : {rate:.0f} ¥ pour 1 CHF)\n"
+                f"{label} : {price:,} ¥  (taux : {rate:.0f} ¥ pour 1 CHF)\n"
                 f"Fin : {it.get('endTime', 'voir annonce')}\n"
                 f"[Annonce Yahoo](https://page.auctions.yahoo.co.jp/jp/auction/{aid})"
             ),
@@ -166,11 +169,14 @@ def main():
         post({"embeds": [embed]})
 
     if MANUAL:
+        sample = next(iter(all_items.values()), {})
+        price_keys = {k: v for k, v in sample.items() if "price" in k.lower()}
         post({
             "content": (
                 f"✅ Test manuel : {len(all_items)} annonces lues, "
                 f"{len(new)} nouvelles, {len(alerts)} alertes, "
-                f"{errors} recherche(s) en erreur."
+                f"{errors} recherche(s) en erreur.\n"
+                f"Champs de prix du 1er exemple : {json.dumps(price_keys, ensure_ascii=False)[:300]}"
             )
         })
 
