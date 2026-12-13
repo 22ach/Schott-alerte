@@ -21,7 +21,7 @@ BUDGET_CHF = 200          # prix total rendu en Suisse à ne pas dépasser
 # False = prix fixe + enchères qui ont un prix d'achat immédiat
 FIXED_PRICE_ONLY = True
 
-REQUIRE_VINTAGE = False       # exiger un indice « vintage » dans le titre
+REQUIRE_VINTAGE = False      # exiger un indice « vintage » dans le titre
 ALLOW_UNKNOWN_SIZE = True    # garder les annonces sans taille dans le titre (à vérifier)
 
 # Mots qui font rejeter l'annonce (matière, état, enfants...)
@@ -226,7 +226,9 @@ def evaluate(it, rate):
         return "budget", None
 
     label = "Achat immédiat" if buy_now else "Prix fixe"
+    hits = [w for w in VINTAGE if w in low]
     return None, {
+        "vintage": ", ".join(hits),
         "total": total,
         "price": price,
         "label": label,
@@ -274,12 +276,13 @@ def main():
 
     for total, aid, it, info in alerts:
         embed = {
-            "title": str(it.get("title", ""))[:250],
+            "title": ("⭐ " if info["vintage"] else "") + str(it.get("title", ""))[:245],
             "url": f"https://buyee.jp/item/yahoo/auction/{aid}",
             "description": (
                 f"**Total rendu estimé : {total:.0f} CHF**\n"
                 f"{info['label']} : {info['price']:,} ¥  "
                 f"(taux : {rate:.0f} ¥ pour 1 CHF)\n"
+                f"Vintage : {info['vintage'] or 'aucun indice dans le titre'}\n"
                 f"Taille : {info['size']}\n"
                 f"État : {info['cond']}\n"
                 f"[Annonce Yahoo](https://page.auctions.yahoo.co.jp/jp/auction/{aid})"
