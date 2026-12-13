@@ -1,4 +1,3 @@
-
 import json
 import os
 import re
@@ -78,7 +77,6 @@ def fetch(query):
         params={
             "p": query,
             "va": query,
-            "buynow": 1,  # uniquement les annonces avec prix d'achat immédiat
             "aucmaxprice": MAX_ITEM_YEN,
             "s1": "new",
             "o1": "d",
@@ -140,8 +138,11 @@ def main():
     for aid, it in new.items():
         title = str(it.get("title", ""))
         buy_now = to_int(it.get("buyNowPrice"))
-        price = buy_now or to_int(it.get("price") or it.get("currentPrice"))
-        label = "Achat immédiat" if buy_now else "Prix actuel (achat immédiat non lu)"
+        fixed = bool(it.get("isFixedPrice"))
+        if not buy_now and not fixed:
+            continue  # enchère pure, sans prix d'achat immédiat : on ignore
+        price = buy_now or to_int(it.get("price"))
+        label = "Achat immédiat" if buy_now else "Prix fixe"
         if price is None or any(w in title for w in EXCLUDE):
             continue
         total = landed_chf(price, rate)
@@ -169,14 +170,16 @@ def main():
         post({"embeds": [embed]})
 
     if MANUAL:
-        sample = next(iter(all_items.values()), {})
-        price_keys = {k: v for k, v in sample.items() if "price" in k.lower()}
+        eligible = sum(
+            1 for it in all_items.values()
+            if to_int(it.get("buyNowPrice")) or it.get("isFixedPrice")
+        )
         post({
             "content": (
                 f"✅ Test manuel : {len(all_items)} annonces lues, "
                 f"{len(new)} nouvelles, {len(alerts)} alertes, "
                 f"{errors} recherche(s) en erreur.\n"
-                f"Champs de prix du 1er exemple : {json.dumps(price_keys, ensure_ascii=False)[:300]}"
+                f"Dont {eligible} avec achat immédiat ou prix fixe."
             )
         })
 
