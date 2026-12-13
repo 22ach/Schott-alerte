@@ -16,6 +16,9 @@ SEARCHES = [
 MAX_ITEM_YEN = 25000      # prix max de l'objet seul, en yens (filtre large)
 BUDGET_CHF = 200          # prix total rendu en Suisse à ne pas dépasser
 EXCLUDE = ["キッズ", "子供", "レプリカ", "ベスト"]  # mots à ignorer dans le titre
+# True  = uniquement les annonces à prix fixe (aucune enchère)
+# False = prix fixe + enchères qui ont un prix d'achat immédiat
+FIXED_PRICE_ONLY = True
 
 # Estimations de frais : à corriger avec tes vrais chiffres Buyee
 BUYEE_FEE_YEN = 300       # frais de service par article (à vérifier)
@@ -139,7 +142,11 @@ def main():
         title = str(it.get("title", ""))
         buy_now = to_int(it.get("buyNowPrice"))
         fixed = bool(it.get("isFixedPrice"))
-        if not buy_now and not fixed:
+        if FIXED_PRICE_ONLY:
+            buy_now = None
+            if not fixed:
+                continue  # on ne garde aucune enchère
+        elif not buy_now and not fixed:
             continue  # enchère pure, sans prix d'achat immédiat : on ignore
         price = buy_now or to_int(it.get("price"))
         label = "Achat immédiat" if buy_now else "Prix fixe"
@@ -172,14 +179,15 @@ def main():
     if MANUAL:
         eligible = sum(
             1 for it in all_items.values()
-            if to_int(it.get("buyNowPrice")) or it.get("isFixedPrice")
+            if it.get("isFixedPrice")
+            or (not FIXED_PRICE_ONLY and to_int(it.get("buyNowPrice")))
         )
         post({
             "content": (
                 f"✅ Test manuel : {len(all_items)} annonces lues, "
                 f"{len(new)} nouvelles, {len(alerts)} alertes, "
                 f"{errors} recherche(s) en erreur.\n"
-                f"Dont {eligible} avec achat immédiat ou prix fixe."
+                f"Dont {eligible} correspondant à ton filtre (FIXED_PRICE_ONLY = {FIXED_PRICE_ONLY})."
             )
         })
 
