@@ -47,6 +47,18 @@ BAD_LETTERS = {"XXS", "XS", "XL", "XXL", "LL", "2L", "3L"}
 OK_NUMBERS = {36, 38, 40, 42}
 BAD_NUMBERS = {34, 44, 46, 48}
 
+# État : codes de Yahoo (déduits de la liste habituelle des états, à vérifier
+# en comparant avec une annonce). On accepte jusqu'à « légères traces d'usure ».
+CONDITION_LABELS = {
+    "NEW": "Neuf",
+    "USED10": "Quasi neuf",
+    "USED20": "Pas de défaut notable",
+    "USED40": "Légères traces d'usure",
+    "USED60": "Traces d'usure ou salissures",
+    "USED80": "Mauvais état",
+}
+ACCEPTED_CONDITIONS = {"NEW", "USED10", "USED20", "USED40"}
+
 # Estimations de frais : à corriger avec tes vrais chiffres Buyee
 BUYEE_FEE_YEN = 300       # frais de service par article (à vérifier)
 DOMESTIC_SHIP_YEN = 800   # envoi au Japon jusqu'à l'entrepôt (variable)
@@ -195,9 +207,14 @@ def evaluate(it, rate):
         if isinstance(v, str) and v:
             cond = v
             break
-    if "全体的に状態が悪い" in cond or cond.strip() == "傷や汚れあり":
-        return "état", None
-    cond_note = cond or "non lu : à vérifier sur la fiche"
+    if cond in CONDITION_LABELS:
+        if cond not in ACCEPTED_CONDITIONS:
+            return "état", None
+        cond_note = f"{CONDITION_LABELS[cond]} ({cond})"
+    else:
+        if "全体的に状態が悪い" in cond or cond.strip() == "傷や汚れあり":
+            return "état", None
+        cond_note = cond or "non lu : à vérifier sur la fiche"
     if "美品" in t:
         cond_note += " · « 美品 » dans le titre"
 
