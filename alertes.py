@@ -2,6 +2,7 @@ import json
 import os
 import re
 import time
+from collections import Counter
 from pathlib import Path
 
 import requests
@@ -15,10 +16,36 @@ SEARCHES = [
 ]
 MAX_ITEM_YEN = 25000      # prix max de l'objet seul, en yens (filtre large)
 BUDGET_CHF = 200          # prix total rendu en Suisse à ne pas dépasser
-EXCLUDE = ["キッズ", "子供", "レプリカ", "ベスト"]  # mots à ignorer dans le titre
+
 # True  = uniquement les annonces à prix fixe (aucune enchère)
 # False = prix fixe + enchères qui ont un prix d'achat immédiat
 FIXED_PRICE_ONLY = True
+
+REQUIRE_VINTAGE = True       # exiger un indice « vintage » dans le titre
+ALLOW_UNKNOWN_SIZE = True    # garder les annonces sans taille dans le titre (à vérifier)
+
+# Mots qui font rejeter l'annonce (matière, état, enfants...)
+EXCLUDE = [
+    "キッズ", "子供", "レプリカ", "ベスト",
+    "ナイロン", "ウール", "デニム", "ダウン", "フリース", "スウェット", "パーカー",
+    "ジャンク", "訳あり", "難あり", "ダメージ", "破れ", "ひび割れ", "加水分解", "ボロ",
+]
+# Il faut au moins un de ces mots (cuir)
+LEATHER = [
+    "レザー", "革", "ライダース", "ホースハイド", "カウハイド",
+    "シープスキン", "ラムスキン", "ステア", "leather",
+]
+# Il faut au moins un de ces mots si REQUIRE_VINTAGE (en minuscules)
+VINTAGE = [
+    "ヴィンテージ", "ビンテージ", "vintage", "usa", "米国製", "アメリカ製", "古着",
+    "70s", "80s", "90s", "70年代", "80年代", "90年代",
+    "ワンスター", "one star", "旧タグ", "旧ロゴ",
+]
+# Tailles : S, M, L européennes ~ 36 à 42 en tailles US Schott (à vérifier avec les mesures)
+OK_LETTERS = {"S", "M", "L"}
+BAD_LETTERS = {"XXS", "XS", "XL", "XXL", "LL", "2L", "3L"}
+OK_NUMBERS = {36, 38, 40, 42}
+BAD_NUMBERS = {34, 44, 46, 48}
 
 # Estimations de frais : à corriger avec tes vrais chiffres Buyee
 BUYEE_FEE_YEN = 300       # frais de service par article (à vérifier)
@@ -38,6 +65,14 @@ HEADERS = {
     ),
     "Accept-Language": "ja,en;q=0.8",
 }
+
+LETTER_RE = re.compile(
+    r"(?<![A-Za-z0-9])(XXL|XXS|3L|2L|XL|XS|LL|S|M|L)(?![A-Za-z0-9])"
+)
+NUMBER_RE = re.compile(
+    r"(?<![\d.])(34|36|38|40|42|44|46|48)(?!\d|s\b|S\b|cm|CM|mm|㎝|年|代|%|円|¥)"
+)
+CONDITION_KEYS = ("conditionName", "condition", "itemCondition", "itemConditionName")
 
 
 def to_int(v):
@@ -110,6 +145,79 @@ def landed_chf(price_yen, rate):
     return base * (1 + VAT)
 
 
+def detect_size(title):
+    """Renvoie (statut, texte) : 'ok', 'bad' ou 'unknown'."""
+    up = title.upper()
+    letters = set(LETTER_RE.findall(up))
+    numbers = {int(n) for n in NUMBER_RE.findall(title)}
+    ok = (letters & OK_LETTERS) | {str(n) for n in numbers & OK_NUMBERS}
+    bad = (letters & BAD_LETTERS) | {str(n) for n in numbers & BAD_NUMBERS}
+    if ok:
+        return "ok", "/".join(sorted(ok))
+    if bad:
+        return "bad", "/".join(sorted(bad))
+    return "unknown", ""
+
+
+def evaluate(it, rate):
+    """Renvoie (raison_du_rejet, infos). Raison = None si l'annonce est retenue."""
+    title = str(it.get("title", ""))
+    t = title.replace("ベストコンディション", "")
+    low = t.lower()
+
+    fixed = bool(it.get("isFixedPrice"))
+    buy_now = None if FIXED_PRICE_ONLY else to_int(it.get("buyNowPrice"))
+    if not fixed and not buy_now:
+        return "format de vente", None
+    if "schott" not in low and "ショット" not in t:
+        return "marque", None
+    if any(w in t for w in EXCLUDE):
+        return "mots exclus", None
+    if not any(w in low for w in LEATHER):
+        return "pas cuir", None
+    if REQUIRE_VINTAGE and not any(w in low for w in VINTAGE):
+        return "pas vintage", None
+
+    status, size_txt = detect_size(t)
+    if status == "bad":
+        return "taille", None
+    if status == "unknown" and not ALLOW_UNKNOWN_SIZE:
+        return "taille", None
+    size_note = (
+        f"{size_txt} (lue dans le titre)"
+        if status == "ok"
+        else "non indiquée dans le titre : à vérifier"
+    )
+
+    cond = ""
+    for key in CONDITION_KEYS:
+        v = it.get(key)
+        if isinstance(v, str) and v:
+            cond = v
+            break
+    if "全体的に状態が悪い" in cond or cond.strip() == "傷や汚れあり":
+        return "état", None
+    cond_note = cond or "non lu : à vérifier sur la fiche"
+    if "美品" in t:
+        cond_note += " · « 美品 » dans le titre"
+
+    price = buy_now or to_int(it.get("price"))
+    if price is None:
+        return "prix", None
+    total = landed_chf(price, rate)
+    if total > BUDGET_CHF:
+        return "budget", None
+
+    label = "Achat immédiat" if buy_now else "Prix fixe"
+    return None, {
+        "total": total,
+        "price": price,
+        "label": label,
+        "size": size_note,
+        "cond": cond_note,
+    }
+
+
 def post(payload):
     if not WEBHOOK:
         print("DISCORD_WEBHOOK manquant")
@@ -139,35 +247,24 @@ def main():
     new = {k: v for k, v in all_items.items() if k not in seen}
     alerts = []
     for aid, it in new.items():
-        title = str(it.get("title", ""))
-        buy_now = to_int(it.get("buyNowPrice"))
-        fixed = bool(it.get("isFixedPrice"))
-        if FIXED_PRICE_ONLY:
-            buy_now = None
-            if not fixed:
-                continue  # on ne garde aucune enchère
-        elif not buy_now and not fixed:
-            continue  # enchère pure, sans prix d'achat immédiat : on ignore
-        price = buy_now or to_int(it.get("price"))
-        label = "Achat immédiat" if buy_now else "Prix fixe"
-        if price is None or any(w in title for w in EXCLUDE):
-            continue
-        total = landed_chf(price, rate)
-        if total <= BUDGET_CHF:
-            alerts.append((total, aid, it, price, title, label))
+        reason, info = evaluate(it, rate)
+        if reason is None:
+            alerts.append((info["total"], aid, it, info))
 
     alerts.sort(key=lambda a: a[0])
     if first_run:
         alerts = alerts[:5]  # évite de tout envoyer au premier lancement
 
-    for total, aid, it, price, title, label in alerts:
+    for total, aid, it, info in alerts:
         embed = {
-            "title": title[:250],
+            "title": str(it.get("title", ""))[:250],
             "url": f"https://buyee.jp/item/yahoo/auction/{aid}",
             "description": (
                 f"**Total rendu estimé : {total:.0f} CHF**\n"
-                f"{label} : {price:,} ¥  (taux : {rate:.0f} ¥ pour 1 CHF)\n"
-                f"Fin : {it.get('endTime', 'voir annonce')}\n"
+                f"{info['label']} : {info['price']:,} ¥  "
+                f"(taux : {rate:.0f} ¥ pour 1 CHF)\n"
+                f"Taille : {info['size']}\n"
+                f"État : {info['cond']}\n"
                 f"[Annonce Yahoo](https://page.auctions.yahoo.co.jp/jp/auction/{aid})"
             ),
         }
@@ -177,17 +274,23 @@ def main():
         post({"embeds": [embed]})
 
     if MANUAL:
-        eligible = sum(
-            1 for it in all_items.values()
-            if it.get("isFixedPrice")
-            or (not FIXED_PRICE_ONLY and to_int(it.get("buyNowPrice")))
+        counts = Counter(
+            evaluate(it, rate)[0] or "retenue" for it in all_items.values()
         )
+        detail = ", ".join(f"{k} : {v}" for k, v in counts.most_common())
+        sample = next(iter(all_items.values()), {})
+        hints = {
+            k: v for k, v in sample.items()
+            if "cond" in k.lower() or "size" in k.lower()
+        }
         post({
             "content": (
                 f"✅ Test manuel : {len(all_items)} annonces lues, "
                 f"{len(new)} nouvelles, {len(alerts)} alertes, "
                 f"{errors} recherche(s) en erreur.\n"
-                f"Dont {eligible} correspondant à ton filtre (FIXED_PRICE_ONLY = {FIXED_PRICE_ONLY})."
+                f"Bilan des filtres (toutes les annonces lues) : {detail}.\n"
+                f"Champs état/taille du 1er exemple : "
+                f"{json.dumps(hints, ensure_ascii=False)[:400]}"
             )
         })
 
